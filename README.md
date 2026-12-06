@@ -38,3 +38,4 @@ Users upload internal policies, SOPs, or technical documentation (PDF, Markdown,
 [React + TS] <─(4. SSE Stream + [1][2])─ [Node.js API] <─(3. Hybrid Search: Vector + Keyword)─────┘
                                            │
                                            └──> Confidence Check ─> Gemini LLM (Strict Citation Prompt)
+```
