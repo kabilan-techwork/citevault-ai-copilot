@@ -11,6 +11,7 @@ const schema = z.object({
     JWT_SECRET: z.string().min(32),
     GEMINI_API_KEY: z.string().min(1),
     EMBEDDING_DIMENSIONS: z.coerce.number().default(768),
+    EMBEDDING_MODEL: z.string().default('gemini-embedding-001'),
     RETRIEVAL_CONFIDENCE_THRESHOLD: z.coerce.number().default(0.35),
 });
 
