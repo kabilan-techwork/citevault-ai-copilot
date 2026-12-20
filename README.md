@@ -1,18 +1,56 @@
-# CiteVault — Citation-Backed Knowledge & Policy Copilot
+# CiteVault — Citation-Backed HR Policy Copilot for Companies
 
-**CiteVault** is a full-stack, citation-grounded document Q&A platform built with **React**, **Node.js**, and **PostgreSQL (`pgvector` + `tsvector`)**. 
+**CiteVault** is a full-stack, multi-company document Q&A platform built with **React**, **Node.js**, and **PostgreSQL (`pgvector` + `tsvector`)**.
 
-Users upload internal policies, SOPs, or technical documentation (PDF, Markdown, TXT), ask natural-language questions, and receive streamed answers with clickable inline citations (`[1]`, `[2]`) mapped to exact source documents and page numbers—with deterministic abstention when evidence is missing.
+A company's **HR team** uploads internal policies, SOPs, and onboarding documents (PDF, Markdown, TXT). **Employees**, especially new joiners, ask questions in plain English, such as *"How many leave days can I carry forward?"*. They get streamed answers with clickable inline citations (`[1]`, `[2]`) that point to the exact source document and page number. Each company's documents are fully isolated, so employees only get answers from **their own company's** policies. When the documents don't contain the answer, CiteVault says so instead of guessing.
+
+---
+
+## How It Works
+
+### Two roles
+
+| | HR (company side) | Employee |
+| :--- | :---: | :---: |
+| Register the company and get an invite code | ✅ | ❌ |
+| Upload and delete policy documents | ✅ | ❌ |
+| See the list of the company's documents | ✅ | ✅ (read-only) |
+| Ask questions and get cited answers | ✅ | ✅ |
+
+### Joining a company (invite code)
+
+1. **HR** registers the company (company name, email, password) and becomes its first HR user.
+2. CiteVault generates a unique **invite code** for the company (for example `ACME-7K2P`).
+3. HR shares the code with new joiners.
+4. An **employee** signs up with their email, a password, and the invite code. They are placed in that company automatically, with the employee role.
+
+### Company isolation
+
+```text
+          Company A                                   Company B
+ ┌───────────────────────────┐            ┌───────────────────────────┐
+ │ HR uploads A_Leave.pdf    │            │ HR uploads B_Leave.pdf    │
+ │                           │            │                           │
+ │ Employee asks "leave      │            │ Employee asks "leave      │
+ │ policy?" → answer from    │            │ policy?" → answer from    │
+ │ A_Leave.pdf only          │            │ B_Leave.pdf only          │
+ └───────────────────────────┘            └───────────────────────────┘
+        Every query is filtered by the user's company_id:
+        Company B never sees Company A's documents, and the reverse.
+```
 
 ---
 
 ## Key Features
 
-- **Hybrid Retrieval (Semantic + Keyword):** Combines `pgvector` cosine similarity with PostgreSQL `tsvector` full-text search via Reciprocal Rank Fusion (RRF) so both conceptual queries and exact policy codes/IDs rank accurately.
-- **Verifiable Inline Citations:** Streams responses over Server-Sent Events (SSE) with numbered citation badges (`[1]`, `[2]`) that open a side-by-side inspection drawer showing the exact source document, page number, and matched passage.
-- **Hallucination & Abstention Guardrails:** Evaluates retrieval confidence scores before invoking the LLM; automatically abstains (*"Insufficient context in uploaded documents"*) when relevance falls below threshold and validates returned citation indices against retrieved chunks.
-- **Tenant-Isolated & Idempotent Ingestion:** Enforces strict `user_id` isolation at the SQL query layer and uses `SHA-256` file hashing to prevent duplicate document processing.
-- **Automated Reliability & Edge-Case Test Suite:** Includes Vitest + Supertest integration tests covering tenant isolation, abstention thresholds, duplicate uploads, and malformed/empty PDFs.
+- **Role-Based Access (HR / Employee):** The user's role and company are carried in the JWT. Upload and delete routes are restricted to HR, while employees can only browse documents and ask questions.
+- **Multi-Company Isolation:** Documents, chunks, and search results are scoped by `company_id` at the SQL query layer, so one company's data never appears in another company's answers.
+- **Invite-Code Onboarding:** Each company gets a unique invite code, and employees join the right company just by signing up with it.
+- **Hybrid Retrieval (Semantic + Keyword):** Combines `pgvector` cosine similarity with PostgreSQL `tsvector` full-text search via Reciprocal Rank Fusion (RRF), so both conceptual queries and exact policy codes or IDs rank accurately.
+- **Verifiable Inline Citations:** Streams responses over Server-Sent Events (SSE) with numbered citation badges (`[1]`, `[2]`) that open a side-by-side drawer showing the exact source document, page number, and matched passage.
+- **Hallucination & Abstention Guardrails:** Checks retrieval confidence before calling the LLM. When relevance is below the threshold, it abstains (*"Insufficient context in uploaded documents"*), and it validates the returned citation numbers against the retrieved chunks.
+- **Idempotent Ingestion:** `SHA-256` file hashing prevents the same document from being processed twice within a company.
+- **Automated Reliability & Edge-Case Test Suite:** Vitest + Supertest integration tests cover company isolation, role permissions, invite codes, abstention thresholds, duplicate uploads, and malformed or empty PDFs.
 
 ---
 
@@ -22,6 +60,7 @@ Users upload internal policies, SOPs, or technical documentation (PDF, Markdown,
 | :--- | :--- |
 | **Frontend** | React, TypeScript, Vite |
 | **Backend** | Node.js, Express, TypeScript, Zod |
+| **Auth** | JWT (role + company claims), bcrypt |
 | **Database & Search** | PostgreSQL 17, `pgvector` (HNSW index), `tsvector` (GIN index) |
 | **AI & Embeddings** | Google Gemini API (Free Tier) |
 | **Testing** | Vitest, Supertest, React Testing Library |
@@ -31,11 +70,28 @@ Users upload internal policies, SOPs, or technical documentation (PDF, Markdown,
 ## System Architecture
 
 ```text
-[React + TS] ──(1. Upload PDF/MD)──> [Node.js API] ──> Parse & Chunk ──> Gemini Embeddings
-                                           │                                    │
-                                           └──────────(2. Store Chunks + Vectors)──────────> [PostgreSQL + pgvector]
-                                                                                                   ▲
-[React + TS] <─(4. SSE Stream + [1][2])─ [Node.js API] <─(3. Hybrid Search: Vector + Keyword)─────┘
-                                           │
-                                           └──> Confidence Check ─> Gemini LLM (Strict Citation Prompt)
+HR   [React + TS] ──(1. Upload PDF/MD)──> [Node.js API] ──> HR role check ──> Parse & Chunk ──> Gemini Embeddings
+                                                │                                                    │
+                                                └───────(2. Store Chunks + Vectors, tagged with company_id)──> [PostgreSQL + pgvector]
+                                                                                                                  ▲
+Employee [React + TS] <─(4. SSE Stream + [1][2])─ [Node.js API] <─(3. Hybrid Search: Vector + Keyword, ────────┘
+                                                        │             WHERE company_id = user's company)
+                                                        └──> Confidence Check ──> Gemini LLM (Strict Citation Prompt)
 ```
+
+---
+
+## Data Model
+
+```text
+companies ──< users                 (role: 'hr' | 'employee')
+    │
+    └──────< documents ──< chunks   (content, page_number, embedding, tsv)
+```
+
+| Table | Key columns |
+| :--- | :--- |
+| `companies` | `id`, `name`, `invite_code` (unique) |
+| `users` | `id`, `company_id`, `email` (unique), `password_hash`, `role` |
+| `documents` | `id`, `company_id`, `uploaded_by`, `filename`, `sha256` (unique per company), `page_count` |
+| `chunks` | `id`, `document_id`, `company_id`, `page_number`, `content`, `embedding vector(768)`, `tsv` |
