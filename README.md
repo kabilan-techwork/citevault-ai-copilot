@@ -8,21 +8,36 @@ A company's **HR team** uploads internal policies, SOPs, and onboarding document
 
 ## How It Works
 
-### Two roles
+### Three roles
 
-| | HR (company side) | Employee |
-| :--- | :---: | :---: |
-| Register the company and get an invite code | ✅ | ❌ |
-| Upload and delete policy documents | ✅ | ❌ |
-| See the list of the company's documents | ✅ | ✅ (read-only) |
-| Ask questions and get cited answers | ✅ | ✅ |
+| | Super admin (site owner) | HR (company side) | Employee |
+| :--- | :---: | :---: | :---: |
+| Approve or reject new companies | ✅ | ❌ | ❌ |
+| Request a company account and get an invite code | ❌ | ✅ | ❌ |
+| Upload and delete policy documents | ❌ | ✅ | ❌ |
+| See the list of the company's documents | ❌ | ✅ | ✅ (read-only) |
+| Ask questions and get cited answers | ❌ | ✅ | ✅ |
+
+The **super admin** manages *which companies* can use CiteVault, but never sees any company's documents or questions.
+
+### Registering a company (admin approval)
+
+Anyone can request a company account, but it only becomes active after the super admin approves it. This blocks fake companies and spam, and protects the free-tier AI and database quota.
+
+```text
+HR registers company ──> status: PENDING ──> Super admin reviews ──┬──> APPROVED ──> HR can upload documents
+                         (can log in, but                          │                 and share the invite code
+                          cannot upload or                         │
+                          invite employees)                        └──> REJECTED ──> account cannot be used
+```
 
 ### Joining a company (invite code)
 
-1. **HR** registers the company (company name, email, password) and becomes its first HR user.
-2. CiteVault generates a unique **invite code** for the company (for example `ACME-7K2P`).
-3. HR shares the code with new joiners.
-4. An **employee** signs up with their email, a password, and the invite code. They are placed in that company automatically, with the employee role.
+1. **HR** requests a company account (company name, email, password) and becomes its first HR user. The company starts as **pending**.
+2. The **super admin** approves the company.
+3. CiteVault activates the company's unique **invite code** (for example `ACME-7K2P`).
+4. HR shares the code with new joiners.
+5. An **employee** signs up with their email, a password, and the invite code. They are placed in that company automatically, with the employee role. Codes of pending or rejected companies are refused.
 
 ### Company isolation
 
@@ -43,7 +58,8 @@ A company's **HR team** uploads internal policies, SOPs, and onboarding document
 
 ## Key Features
 
-- **Role-Based Access (HR / Employee):** The user's role and company are carried in the JWT. Upload and delete routes are restricted to HR, while employees can only browse documents and ask questions.
+- **Role-Based Access (Super admin / HR / Employee):** The user's role and company are carried in the JWT. Upload and delete routes are restricted to HR, employees can only browse documents and ask questions, and company approval is restricted to the super admin.
+- **Admin-Approved Company Onboarding:** New companies start as `pending` and can't upload documents or onboard employees until the super admin approves them.
 - **Multi-Company Isolation:** Documents, chunks, and search results are scoped by `company_id` at the SQL query layer, so one company's data never appears in another company's answers.
 - **Invite-Code Onboarding:** Each company gets a unique invite code, and employees join the right company just by signing up with it.
 - **Hybrid Retrieval (Semantic + Keyword):** Combines `pgvector` cosine similarity with PostgreSQL `tsvector` full-text search via Reciprocal Rank Fusion (RRF), so both conceptual queries and exact policy codes or IDs rank accurately.
@@ -84,14 +100,14 @@ Employee [React + TS] <─(4. SSE Stream + [1][2])─ [Node.js API] <─(3. Hybr
 ## Data Model
 
 ```text
-companies ──< users                 (role: 'hr' | 'employee')
+companies ──< users                 (role: 'super_admin' | 'hr' | 'employee')
     │
     └──────< documents ──< chunks   (content, page_number, embedding, tsv)
 ```
 
 | Table | Key columns |
 | :--- | :--- |
-| `companies` | `id`, `name`, `invite_code` (unique) |
-| `users` | `id`, `company_id`, `email` (unique), `password_hash`, `role` |
+| `companies` | `id`, `name`, `invite_code` (unique), `status` (`pending` / `approved` / `rejected`) |
+| `users` | `id`, `company_id` (empty for the super admin), `email` (unique), `password_hash`, `role` |
 | `documents` | `id`, `company_id`, `uploaded_by`, `filename`, `sha256` (unique per company), `page_count` |
 | `chunks` | `id`, `document_id`, `company_id`, `page_number`, `content`, `embedding vector(768)`, `tsv` |
